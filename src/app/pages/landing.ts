@@ -115,14 +115,8 @@ import { Logo } from '../ui/logo';
     .reward-tag { margin-bottom: var(--space-2); }
     .foot {
       margin-top: var(--space-7);
-      padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+      padding-bottom: var(--space-4);
       min-width: 0;
-    }
-    @media (min-width: 768px) {
-      .foot {
-        padding-left: 210px;
-        padding-bottom: var(--space-6);
-      }
     }
     @media (max-width: 360px) {
       .bar { padding: var(--space-2) var(--space-3); }
