@@ -7,9 +7,8 @@ import { Regions } from '../core/regions';
  * Nothing is shown until the witness has answered.
  *
  * Tab-bar height (shell.ts):
- *   .tabs a: padding .5rem top + .45rem bottom + icon 1.25rem lh1 + gap 2px + label .72rem lh1.5
- *   ≈ 8 + 20 + 2 + 17.25 + 7.2 = ~55 px + env(safe-area-inset-bottom).
- *   The tab bar disappears at ≥860 px (shell breakpoint: @media (min-width: 860px) { .tabs { display: none } }).
+ *   .tabs a / button: ~55 px + env(safe-area-inset-bottom).
+ *   The tab bar disappears at ≥860 px (shell breakpoint) and is only mounted inside the signed-in Shell.
  */
 @Component({
   selector: 'app-region-pill',
@@ -18,20 +17,20 @@ import { Regions } from '../core/regions';
   styles: `
     :host {
       position: fixed;
-      left: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+      right: calc(var(--space-3) + env(safe-area-inset-right, 0px));
       bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
       z-index: 25;
     }
 
-    /* Lift clear of the signed-in tab bar (≈55 px) + gap.
+    /* Lift clear of the signed-in tab bar (≈55 px) + gap only when the shell tab bar is present.
        The tab bar disappears at 860 px (shell breakpoint). */
     @media (max-width: 859px) {
-      :host {
+      :host-context(body.has-shell-tabs) {
         bottom: calc(55px + env(safe-area-inset-bottom, 0px) + var(--space-3));
       }
     }
 
-    a {
+    .pill-link {
       display: inline-flex;
       align-items: center;
       gap: var(--space-2);
@@ -48,14 +47,18 @@ import { Regions } from '../core/regions';
       -webkit-user-select: none;
       transition: color var(--duration-fast) ease, border-color var(--duration-fast) ease, transform var(--duration-fast) var(--ease-out);
     }
-    a:active {
+    .pill-link:active {
       transform: scale(0.97);
     }
     @media (hover: hover) and (pointer: fine) {
-      a:hover {
+      .pill-link:hover {
         color: var(--ink);
         border-color: color-mix(in srgb, var(--ink-soft) 35%, var(--line));
       }
+    }
+
+    .pill-label {
+      font-weight: 600;
     }
 
     /* position: relative so the .sr-only child (position: absolute) stays contained */
@@ -75,21 +78,21 @@ import { Regions } from '../core/regions';
     /* On a phone the words would sit over the page's text, so only the dots float; the status page has the words.
        The tap target stays 44 px around the small chip. */
     @media (max-width: 639px) {
-      .label { display: none; }
-      a { padding: var(--space-2); position: relative; }
-      a::before { content: ''; position: absolute; inset: -10px; }
+      .pill-label { display: none; }
+      .pill-link { padding: var(--space-2); position: relative; }
+      .pill-link::before { content: ''; position: absolute; inset: -10px; }
     }
   `,
   template: `
     @if (regions.status(); as s) {
-      <a routerLink="/status" data-tour="region-pill" [attr.aria-label]="'System status: ' + s.summary">
+      <a class="pill-link" routerLink="/status" data-tour="region-pill" [attr.aria-label]="'System status: ' + s.summary">
         @for (r of s.regions; track r.id) {
           <span [class]="'dot ' + r.status">
             <!-- Visually hidden: gives each dot a text label for screen readers -->
             <span class="sr-only">{{ r.name }}: {{ r.status }}</span>
           </span>
         }
-        <span class="label">{{ s.overall === 'up' ? 'All systems normal' : s.summary }}</span>
+        <span class="pill-label">{{ s.overall === 'up' ? 'All systems normal' : s.summary }}</span>
       </a>
     }
   `,

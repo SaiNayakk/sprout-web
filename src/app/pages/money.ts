@@ -81,24 +81,29 @@ import { UpiPay } from '../ui/upi-pay';
         <h2 id="tx-h">Recent bank activity</h2>
         <app-status [loading]="txns.loading() && !txns.value()" [error]="txns.error()" (retry)="txns.reload()" />
         @if (txns.value(); as list) {
-          <div class="scroll-x"><table>
-            <thead><tr><th>When</th><th>What</th><th class="right">Amount</th><th class="right">Balance</th></tr></thead>
-            <tbody>
-              @for (t of list.slice(0, 12); track t.id) {
-                <tr>
-                  <td class="small muted">{{ when(t.at) }}</td>
-                  <td>{{ t.description }}</td>
-                  <td class="right num" [class.gain]="t.direction === 'IN'" [class.loss]="t.direction === 'OUT'">{{ t.direction === 'IN' ? '+' : '−' }}{{ inr(t.amount) }}</td>
-                  <td class="right num muted">{{ inr(t.balanceAfter) }}</td>
-                </tr>
-              }
-            </tbody>
-          </table></div>
+          @if (!list.length) {
+            <p class="empty">No bank activity yet.</p>
+          } @else {
+            <div class="scroll-x"><table>
+              <thead><tr><th>When</th><th>What</th><th class="right">Amount</th><th class="right">Balance</th></tr></thead>
+              <tbody>
+                @for (t of list.slice(0, 12); track t.id) {
+                  <tr>
+                    <td class="small muted">{{ when(t.at) }}</td>
+                    <td>{{ t.description }}</td>
+                    <td class="right num" [class.gain]="t.direction === 'IN'" [class.loss]="t.direction === 'OUT'">{{ t.direction === 'IN' ? '+' : '−' }}{{ inr(t.amount) }}</td>
+                    <td class="right num muted">{{ inr(t.balanceAfter) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table></div>
+          }
         }
       </section>
 
       <section class="card" aria-labelledby="mv-h">
         <h2 id="mv-h">Added and withdrawn</h2>
+        <app-status [loading]="(deposits.loading() && !deposits.value()) || (withdrawals.loading() && !withdrawals.value())" [error]="deposits.error() || withdrawals.error()" (retry)="refresh()" />
         @for (c of cardTopUps(); track c.id) {
           <p class="small row between">
             <span>Added by card <span class="num">{{ inr(c.amount) }}</span>@if (c.usdAmount) { (<span class="num">{{ usd(c.usdAmount) }} USD</span>) } · {{ when(c.createdAt) }}</span>
@@ -110,6 +115,9 @@ import { UpiPay } from '../ui/upi-pay';
         }
         @for (w of withdrawals.value() ?? []; track w.id) {
           <p class="small row between"><span>Withdrew <span class="num">{{ inr(w.amount) }}</span> · {{ when(w.createdAt) }}</span><span class="chip" [class.bad]="w.status === 'FAILED'" [class.plain]="w.status === 'PROCESSING'">{{ statusOf(w.status) }}</span></p>
+        }
+        @if (!cardTopUps().length && deposits.value()?.length === 0 && withdrawals.value()?.length === 0) {
+          <p class="empty">No deposits or withdrawals yet.</p>
         }
       </section>
     </div>

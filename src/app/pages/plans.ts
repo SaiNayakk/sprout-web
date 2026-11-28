@@ -7,12 +7,13 @@ import { messageOf } from '../core/problem';
 import { Toasts } from '../core/toast';
 import { Instrument, Plan } from '../core/types';
 import { value } from '../ui/dom';
+import { InlineConfirm } from '../ui/inline-confirm';
 import { Status } from '../ui/status';
 
 /** A monthly plan: a fixed amount into a share on the day you choose. The habit Sprout is built to grow. */
 @Component({
   selector: 'app-plans',
-  imports: [RouterLink, Status],
+  imports: [RouterLink, Status, InlineConfirm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -74,10 +75,22 @@ import { Status } from '../ui/status';
             }
             @if (p.status !== 'CANCELLED') {
               <div class="row">
-                @if (p.status === 'ACTIVE') { <button class="btn secondary small" type="button" (click)="change(p, 'pause')">Pause</button> }
-                @if (p.status === 'PAUSED') { <button class="btn secondary small" type="button" (click)="change(p, 'resume')">Resume</button> }
-                <button class="btn quiet small" type="button" (click)="stop(p)">Stop for good</button>
+                @if (p.status === 'ACTIVE') { <button class="btn secondary small" type="button" [disabled]="actionBusy() === p.id" (click)="change(p, 'pause')">Pause</button> }
+                @if (p.status === 'PAUSED') { <button class="btn secondary small" type="button" [disabled]="actionBusy() === p.id" (click)="change(p, 'resume')">Resume</button> }
+                @if (confirmStopId() !== p.id) {
+                  <button class="btn quiet small" type="button" [disabled]="actionBusy() === p.id" (click)="confirmStopId.set(p.id)">Stop for good</button>
+                }
               </div>
+              @if (confirmStopId() === p.id) {
+                <app-inline-confirm
+                  [prompt]="'Stop the ' + p.symbol + ' plan for good? Its history stays on record.'"
+                  confirmLabel="Stop plan"
+                  busyLabel="Stopping…"
+                  [busy]="actionBusy() === p.id"
+                  (confirm)="stop(p)"
+                  (cancel)="confirmStopId.set('')"
+                />
+              }
             }
           </article>
         } @empty {
@@ -109,6 +122,8 @@ export class Plans implements OnInit {
   protected readonly day = signal('5');
   protected readonly now = signal(true);
   protected readonly busy = signal(false);
+  protected readonly actionBusy = signal('');
+  protected readonly confirmStopId = signal('');
   protected readonly error = signal('');
   private key = Api.key();
 
@@ -143,22 +158,25 @@ export class Plans implements OnInit {
   }
 
   protected async change(p: Plan, what: 'pause' | 'resume'): Promise<void> {
-    await this.run(() => this.api.post(`/plans/v1/plans/${p.id}/${what}`), what === 'pause' ? 'Plan paused.' : 'Plan resumed.');
+    this.confirmStopId.set('');
+    await this.run(p.id, () => this.api.post(`/plans/v1/plans/${p.id}/${what}`), what === 'pause' ? 'Plan paused.' : 'Plan resumed.');
   }
 
   protected async stop(p: Plan): Promise<void> {
-    if (confirm(`Stop the ${p.symbol} plan for good? Its history stays on record.`)) {
-      await this.run(() => this.api.delete(`/plans/v1/plans/${p.id}`), 'Plan stopped.');
-    }
+    await this.run(p.id, () => this.api.delete(`/plans/v1/plans/${p.id}`), 'Plan stopped.');
+    this.confirmStopId.set('');
   }
 
-  private async run(action: () => Promise<unknown>, done: string): Promise<void> {
+  private async run(id: string, action: () => Promise<unknown>, done: string): Promise<void> {
+    this.actionBusy.set(id);
     try {
       await action();
       this.toasts.show(done);
       await this.plans.reload();
     } catch (e) {
       this.toasts.fail(messageOf(e));
+    } finally {
+      this.actionBusy.set('');
     }
   }
 }

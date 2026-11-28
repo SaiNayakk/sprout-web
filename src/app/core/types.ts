@@ -168,6 +168,7 @@ export interface CollectRequest {
   payeeName: string;
   amount: string;
   note?: string;
+  reference?: string;
   status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'EXPIRED';
   createdAt: string;
   expiresAt: string;
@@ -203,6 +204,7 @@ export interface Deposit {
   id: string;
   amount: string;
   status: 'AWAITING_APPROVAL' | 'COMPLETED' | 'DECLINED' | 'EXPIRED' | 'FAILED';
+  bankRequestId?: string;
   failureReason?: string;
   createdAt: string;
 }
@@ -247,6 +249,7 @@ export interface AutoPay {
   id: string;
   maxAmount: string;
   status: 'AWAITING_APPROVAL' | 'ACTIVE' | 'DECLINED' | 'EXPIRED' | 'REVOKED' | 'FAILED';
+  bankMandateId?: string;
   failureReason?: string;
 }
 

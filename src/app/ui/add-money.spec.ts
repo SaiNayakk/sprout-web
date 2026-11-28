@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { AddMoney, NAVIGATE } from './add-money';
+import { AddMoney, NAVIGATE, matchCollectRequest } from './add-money';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
@@ -104,5 +104,81 @@ describe('AddMoney', () => {
     f.detectChanges();
 
     expect(visited).toEqual(['http://127.0.0.1:8201/hosted/checkout/cs_123']);
+  });
+
+  it('matches UPI collect requests by request ID instead of guessing by amount', async () => {
+    const req1 = {
+      id: 'req-older-same-amount',
+      payeeName: 'Sprout Investments',
+      amount: '500.00',
+      status: 'PENDING' as const,
+      createdAt: '2026-11-02T09:50:00Z',
+      expiresAt: '2026-11-02T09:55:00Z',
+    };
+    const req2 = {
+      id: 'req-target',
+      payeeName: 'Sprout Investments',
+      amount: '500.00',
+      reference: 'dep-2',
+      status: 'PENDING' as const,
+      createdAt: '2026-11-02T10:00:00Z',
+      expiresAt: '2026-11-02T10:05:00Z',
+    };
+
+    expect(matchCollectRequest([req1, req2], { id: 'dep-2', bankRequestId: 'req-target' })?.id).toBe('req-target');
+    expect(matchCollectRequest([req1], { id: 'dep-2', bankRequestId: 'req-target' })).toBeUndefined();
+    expect(matchCollectRequest([req1, req2], { id: 'dep-2' })?.id).toBe('req-target');
+    expect(matchCollectRequest([req1], { id: 'dep-2' })).toBeUndefined();
+
+    const f = TestBed.createComponent(AddMoney);
+    const ctl = TestBed.inject(HttpTestingController);
+    f.detectChanges();
+    ctl.expectOne('/api/payments/v1/card-topups/config').flush({ enabled: false });
+    await tick();
+    f.detectChanges();
+
+    const el = f.nativeElement as HTMLElement;
+    const chip500 = Array.from(el.querySelectorAll<HTMLButtonElement>('.quick-chip')).find((b) => b.textContent?.includes('500'))!;
+    chip500.click();
+    f.detectChanges();
+    expect((el.querySelector('#amount') as HTMLInputElement).value).toBe('500');
+
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await tick();
+
+    ctl.expectOne('/api/payments/v1/deposits').flush({
+      id: 'dep-2',
+      amount: '500.00',
+      status: 'AWAITING_APPROVAL',
+      bankRequestId: 'req-target',
+      createdAt: '2026-11-02T10:00:00Z',
+    });
+    await tick();
+
+    ctl.expectOne('/api/bank/v1/requests?status=PENDING').flush({ requests: [req1, req2] });
+    await tick();
+    f.detectChanges();
+
+    // Approves req-target, not req-older-same-amount
+    const pinInput = el.querySelector('#pin') as HTMLInputElement;
+    pinInput.value = '1234';
+    pinInput.dispatchEvent(new Event('input'));
+    f.detectChanges();
+    (el.querySelector('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await tick();
+
+    const approveReq = ctl.expectOne('/api/bank/v1/requests/req-target/approve');
+    approveReq.flush({ ...req2, status: 'APPROVED' });
+    await tick();
+    ctl.expectOne('/api/payments/v1/deposits/dep-2').flush({
+      id: 'dep-2',
+      amount: '500.00',
+      status: 'COMPLETED',
+      bankRequestId: 'req-target',
+      createdAt: '2026-11-02T10:00:00Z',
+    });
+    await tick();
+    f.detectChanges();
+    expect(el.textContent).toContain('Added.');
   });
 });
