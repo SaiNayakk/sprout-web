@@ -48,6 +48,9 @@ interface Demat { dematAccount: string; asOf: string; holdings: DematHolding[] }
               </tbody>
             </table>
           </div>
+          @if (noteLoading() || noteError()) {
+            <app-status [loading]="noteLoading()" [error]="noteError()" (retry)="retryNote()" />
+          }
           @if (detail(); as d) {
             <section class="card">
               <h2>Contract note {{ d.number }}</h2>
@@ -127,6 +130,10 @@ export class Statements {
   ] as const;
   protected readonly tab = signal<'notes' | 'funds' | 'pnl' | 'demat'>('notes');
   protected readonly detail = signal<Note | null>(null);
+  protected readonly noteLoading = signal(false);
+  protected readonly noteError = signal('');
+  private noteDate = '';
+  private noteSeq = 0;
 
   private readonly range = new Loader<{ from: string; to: string }>(async () => {
     const m = await this.api.get<Market>('/marketdata/v1/market');
@@ -148,12 +155,38 @@ export class Statements {
   protected async note(date: string): Promise<void> {
     if (this.detail()?.tradeDate === date) {
       this.detail.set(null);
+      this.noteError.set('');
+      this.noteDate = '';
       return;
     }
+    this.noteDate = date;
+    await this.loadNote(date);
+  }
+
+  protected retryNote(): void {
+    if (this.noteDate) {
+      void this.loadNote(this.noteDate);
+    }
+  }
+
+  private async loadNote(date: string): Promise<void> {
+    const seq = ++this.noteSeq;
+    this.noteLoading.set(true);
+    this.noteError.set('');
+    this.detail.set(null);
     try {
-      this.detail.set(await this.api.get<Note>(`/statements/v1/contract-notes/${date}`));
+      const loaded = await this.api.get<Note>(`/statements/v1/contract-notes/${date}`);
+      if (seq === this.noteSeq) {
+        this.detail.set(loaded);
+      }
     } catch (e) {
-      this.notes.error.set(messageOf(e));
+      if (seq === this.noteSeq) {
+        this.noteError.set(messageOf(e));
+      }
+    } finally {
+      if (seq === this.noteSeq) {
+        this.noteLoading.set(false);
+      }
     }
   }
 
@@ -161,7 +194,11 @@ export class Statements {
     if (this.range.value() === null) {
       await this.range.reload();
     }
-    return this.range.value()!;
+    const v = this.range.value();
+    if (!v) {
+      throw new Error(this.range.error() || 'Could not load market date.');
+    }
+    return v;
   }
 }
 

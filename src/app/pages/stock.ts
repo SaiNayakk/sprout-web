@@ -46,7 +46,10 @@ import { Status } from '../ui/status';
                 <button class="btn small" [class.secondary]="range() !== 'days'" type="button" (click)="setRange('days')">Days</button>
               </span>
             </div>
-            <app-line-chart [points]="closes()" [unit]="i.symbol" />
+            <app-status [loading]="candlesLoading() && !candles().length" [error]="candlesError()" (retry)="loadCandles()" />
+            @if (!candlesError() && !(candlesLoading() && !candles().length)) {
+              <app-line-chart [points]="closes()" [times]="times()" [granularity]="range()" [unit]="i.symbol" />
+            }
             @if (quote(); as q) {
               <div class="grid three small" style="margin-top:var(--space-3)">
                 <div><span class="label stat-label">Open</span><p class="num">{{ inr(q.open) }}</p></div>
@@ -86,7 +89,28 @@ import { Status } from '../ui/status';
                 </div>
                 <form (submit)="$event.preventDefault(); review.set(true)" novalidate style="margin-top:var(--space-3)">
                   <div class="field"><label for="qty">Quantity</label>
-                    <input id="qty" inputmode="numeric" [value]="qty()" (input)="qty.set(digits($event))" /></div>
+                    <input id="qty" inputmode="numeric" [value]="qty()" (input)="qty.set(digits($event))" />
+                    <div class="quick-chips" role="group" aria-label="Quick quantities">
+                      @for (q of quickQuantities; track q) {
+                        <button
+                          type="button"
+                          class="quick-chip num"
+                          [class.on]="qty() === '' + q"
+                          [attr.aria-pressed]="qty() === '' + q"
+                          (click)="pickQty(q)"
+                        >{{ q }}</button>
+                      }
+                      @if (side() === 'SELL' && held(); as h) {
+                        <button
+                          type="button"
+                          class="quick-chip num"
+                          [class.on]="qty() === '' + h.quantity"
+                          [attr.aria-pressed]="qty() === '' + h.quantity"
+                          (click)="pickQty(h.quantity)"
+                        >All ({{ h.quantity }})</button>
+                      }
+                    </div>
+                  </div>
                   <div class="field"><label for="type">Order type</label>
                     <select id="type" [value]="type()" (change)="type.set(text($event) === 'LIMIT' ? 'LIMIT' : 'MARKET')">
                       <option value="MARKET" [selected]="type() === 'MARKET'">Market: at the price now</option>
@@ -158,8 +182,11 @@ export class Stock {
   private readonly holdings = new Loader<Holding[]>(async () => (await this.api.get<{ holdings: Holding[] }>('/oms/v1/holdings')).holdings);
   protected readonly range = signal<'day' | 'days'>('day');
   protected readonly candles = signal<Candle[]>([]);
+  protected readonly candlesLoading = signal(false);
+  protected readonly candlesError = signal('');
   protected readonly side = signal<'BUY' | 'SELL'>('BUY');
   protected readonly qty = signal('1');
+  protected readonly quickQuantities = [1, 5, 10, 25] as const;
   protected readonly type = signal<'MARKET' | 'LIMIT'>('MARKET');
   protected readonly limit = signal('');
   protected readonly product = signal<'CNC' | 'MIS'>('CNC');
@@ -170,6 +197,7 @@ export class Stock {
 
   protected readonly quote = computed(() => this.prices.quotes()[this.symbol()]);
   protected readonly closes = computed(() => this.candles().map((c) => c.close));
+  protected readonly times = computed(() => this.candles().map((c) => c.ts));
   protected readonly held = computed(() => (this.holdings.value() ?? []).find((h) => h.symbol === this.symbol() && h.quantity > 0));
   protected readonly marketClosed = computed(() => this.prices.market()?.state === 'CLOSED');
   protected readonly estimate = computed(() => {
@@ -179,6 +207,7 @@ export class Stock {
   });
 
   private key = Api.key();
+  private candlesSeq = 0;
 
   constructor() {
     let stream: { close(): void } | null = null;
@@ -205,18 +234,36 @@ export class Stock {
     this.key = Api.key();
   }
 
+  protected pickQty(n: number): void {
+    this.qty.set(String(n));
+    this.error.set('');
+    this.edit();
+  }
+
   protected setRange(r: 'day' | 'days'): void {
     this.range.set(r);
     void this.loadCandles();
   }
 
-  private async loadCandles(): Promise<void> {
+  protected async loadCandles(): Promise<void> {
+    const seq = ++this.candlesSeq;
+    this.candlesLoading.set(true);
+    this.candlesError.set('');
     try {
       const interval = this.range() === 'day' ? '1m' : '1d';
       const r = await this.api.get<{ candles: Candle[] }>(`/marketdata/v1/candles/${this.symbol()}`, { interval, limit: 300 });
-      this.candles.set(r.candles);
-    } catch {
-      this.candles.set([]);
+      if (seq === this.candlesSeq) {
+        this.candles.set(r.candles);
+      }
+    } catch (e) {
+      if (seq === this.candlesSeq) {
+        this.candles.set([]);
+        this.candlesError.set(messageOf(e));
+      }
+    } finally {
+      if (seq === this.candlesSeq) {
+        this.candlesLoading.set(false);
+      }
     }
   }
 

@@ -100,7 +100,8 @@ export class AutoPayCard implements OnInit {
     }
     if (this.state() === 'waiting') {
       const l = await this.api.get<{ mandates: BankMandate[] }>('/bank/v1/mandates', { status: 'PENDING' });
-      this.pending.set(l.mandates[0] ?? null);
+      const mandateId = this.mine()?.bankMandateId;
+      this.pending.set((mandateId ? l.mandates.find((m) => m.id === mandateId) : undefined) ?? l.mandates[0] ?? null);
     }
   }
 

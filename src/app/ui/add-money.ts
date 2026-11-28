@@ -11,6 +11,17 @@ export const NAVIGATE = new InjectionToken<(url: string) => void>('NAVIGATE', {
   factory: () => (url: string) => globalThis.location.assign(url),
 });
 
+/** Match a pending Sprout Bank collect request to the created deposit by ID, never by guessing amount. */
+export function matchCollectRequest(
+  requests: readonly CollectRequest[],
+  deposit: Pick<Deposit, 'id' | 'bankRequestId'>,
+): CollectRequest | undefined {
+  if (deposit.bankRequestId) {
+    return requests.find((r) => r.id === deposit.bankRequestId);
+  }
+  return requests.find((r) => r.reference === deposit.id);
+}
+
 /**
  * Adding money works in two ways:
  * - UPI via Sprout Bank (two-step collect request + UPI PIN approval)
@@ -36,6 +47,17 @@ export const NAVIGATE = new InjectionToken<(url: string) => void>('NAVIGATE', {
           <div class="field">
             <label for="amount">Amount to add (₹1 to ₹1,00,000)</label>
             <input id="amount" inputmode="decimal" placeholder="5,000" [value]="amount()" (input)="onAmount($event)" />
+            <div class="quick-chips" role="group" aria-label="Quick amounts">
+              @for (a of quickAmounts; track a) {
+                <button
+                  type="button"
+                  class="quick-chip num"
+                  [class.on]="amount() === '' + a"
+                  [attr.aria-pressed]="amount() === '' + a"
+                  (click)="pickAmount(a)"
+                >{{ inr(a, true) }}</button>
+              }
+            </div>
           </div>
           @if (cardEnabled() && method() === 'card') {
             @if (quoteLoading()) {
@@ -138,6 +160,7 @@ export class AddMoney implements OnInit, OnDestroy {
   protected readonly method = signal<'upi' | 'card'>('upi');
   protected readonly step = signal<'amount' | 'approve' | 'redirecting' | 'waiting' | 'done'>('amount');
   protected readonly amount = signal('');
+  protected readonly quickAmounts = [500, 1000, 5000, 10000] as const;
   protected readonly pin = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -189,8 +212,15 @@ export class AddMoney implements OnInit, OnDestroy {
     }
   }
 
+  protected pickAmount(valueInr: number): void {
+    this.setAmountValue(String(valueInr));
+  }
+
   protected onAmount(e: Event): void {
-    const next = this.text(e);
+    this.setAmountValue(this.text(e));
+  }
+
+  private setAmountValue(next: string): void {
     this.amount.set(next);
     this.error.set('');
     this.key = Api.key();
@@ -258,7 +288,7 @@ export class AddMoney implements OnInit, OnDestroy {
         return;
       }
       const waiting = await this.api.get<{ requests: CollectRequest[] }>('/bank/v1/requests', { status: 'PENDING' });
-      const mine = waiting.requests.find((r) => Number(r.amount) === Number(amount));
+      const mine = matchCollectRequest(waiting.requests, this.deposit);
       if (!mine) {
         this.error.set('Your bank hasn’t received the request yet. Wait a moment and try again.');
         return;
