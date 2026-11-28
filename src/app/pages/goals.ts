@@ -7,12 +7,13 @@ import { Toasts } from '../core/toast';
 import { Instrument, Pot, RoundUps } from '../core/types';
 import { AutoPayCard } from '../ui/autopay';
 import { checked, value } from '../ui/dom';
+import { InlineConfirm } from '../ui/inline-confirm';
 import { Status } from '../ui/status';
 
 /** Goals: pots invested in one share each, and round-ups that feed them from everyday UPI spends. */
 @Component({
   selector: 'app-goals',
-  imports: [Status, AutoPayCard],
+  imports: [Status, AutoPayCard, InlineConfirm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -37,9 +38,21 @@ import { Status } from '../ui/status';
             @if (p.status !== 'CLOSED') {
               <form class="row" (submit)="$event.preventDefault(); put(p)" novalidate>
                 <input class="amt" [attr.aria-label]="'Amount to put in ' + p.name" inputmode="decimal" placeholder="₹ amount" [value]="amounts()[p.id] ?? ''" (input)="setAmount(p.id, text($event))" />
-                <button class="btn small" type="submit" [disabled]="busy() === p.id">Put in</button>
-                <button class="btn quiet small" type="button" (click)="close(p)">Close</button>
+                <button class="btn small" type="submit" [disabled]="busy() === p.id || closingId() === p.id">Put in</button>
+                @if (confirmCloseId() !== p.id) {
+                  <button class="btn quiet small" type="button" [disabled]="closingId() === p.id" (click)="confirmCloseId.set(p.id)">Close</button>
+                }
               </form>
+              @if (confirmCloseId() === p.id) {
+                <app-inline-confirm
+                  [prompt]="'Close ' + p.name + '? Its shares stay in your investments; no new money goes in.'"
+                  confirmLabel="Close goal"
+                  busyLabel="Closing…"
+                  [busy]="closingId() === p.id"
+                  (confirm)="close(p)"
+                  (cancel)="confirmCloseId.set('')"
+                />
+              }
             }
           </article>
         }
@@ -149,6 +162,8 @@ export class Goals {
   protected readonly symbol = signal('');
   protected readonly amounts = signal<Record<string, string | undefined>>({});
   protected readonly busy = signal('');
+  protected readonly closingId = signal('');
+  protected readonly confirmCloseId = signal('');
   protected readonly error = signal('');
   protected readonly ruOn = signal(false);
   protected readonly ruTo = signal('10');
@@ -232,14 +247,16 @@ export class Goals {
   }
 
   protected async close(p: Pot): Promise<void> {
-    if (!confirm(`Close ${p.name}? Its shares stay in your investments; no new money goes in.`)) {
-      return;
-    }
+    this.closingId.set(p.id);
     try {
       await this.api.post(`/goals/v1/pots/${p.id}/close`);
+      this.confirmCloseId.set('');
+      this.toasts.show(`${p.name} closed.`);
       await Promise.all([this.pots.reload(), this.round.reload()]);
     } catch (e) {
       this.toasts.fail(messageOf(e));
+    } finally {
+      this.closingId.set('');
     }
   }
 

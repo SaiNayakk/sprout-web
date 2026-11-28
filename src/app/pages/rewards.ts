@@ -5,12 +5,13 @@ import { messageOf } from '../core/problem';
 import { Toasts } from '../core/toast';
 import { Redemption, Referrals, Vault } from '../core/types';
 import { value } from '../ui/dom';
+import { InlineConfirm } from '../ui/inline-confirm';
 import { Status } from '../ui/status';
 
 /** What vested habit points buy (the brands are fictional), and rewards for friends who invest, not just sign up. */
 @Component({
   selector: 'app-rewards',
-  imports: [Status],
+  imports: [Status, InlineConfirm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -36,9 +37,21 @@ import { Status } from '../ui/status';
               <h3>{{ i.name }}</h3>
               <p class="small muted">{{ i.brand }}</p>
               <p><span class="chip reward">★ <span class="num">{{ i.points }}</span></span></p>
-              <button class="btn small" type="button" [disabled]="!i.affordable || busy() === i.code" (click)="redeem(i.code, i.name)">
-                {{ busy() === i.code ? 'Redeeming…' : i.affordable ? 'Redeem' : 'Not enough yet' }}
-              </button>
+              @if (confirmCode() === i.code) {
+                <app-inline-confirm
+                  [prompt]="'Redeem ' + i.name + ' for ' + i.points + ' points?'"
+                  confirmLabel="Confirm redeem"
+                  busyLabel="Redeeming…"
+                  [danger]="false"
+                  [busy]="busy() === i.code"
+                  (confirm)="redeem(i.code)"
+                  (cancel)="confirmCode.set('')"
+                />
+              } @else {
+                <button class="btn small" type="button" [disabled]="!i.affordable || busy() === i.code" (click)="confirmCode.set(i.code)">
+                  {{ busy() === i.code ? 'Redeeming…' : i.affordable ? 'Redeem' : 'Not enough yet' }}
+                </button>
+              }
             </article>
           }
         </div>
@@ -90,14 +103,12 @@ export class Rewards {
   protected readonly redemptions = new Loader<Redemption[]>(async () => (await this.api.get<{ redemptions: Redemption[] }>('/rewards/v1/redemptions')).redemptions);
   protected readonly referrals = new Loader<Referrals>(() => this.api.get('/rewards/v1/referrals/me'));
   protected readonly busy = signal('');
+  protected readonly confirmCode = signal('');
   protected readonly code = signal('');
   protected readonly error = signal('');
   private readonly keys = new Map<string, string>();
 
-  protected async redeem(code: string, name: string): Promise<void> {
-    if (!confirm(`Redeem ${name}? The points are taken now.`)) {
-      return;
-    }
+  protected async redeem(code: string): Promise<void> {
     let key = this.keys.get(code);
     if (!key) {
       key = Api.key();
@@ -107,6 +118,7 @@ export class Rewards {
     try {
       const r = await this.api.post<Redemption>('/rewards/v1/redemptions', { itemCode: code }, key);
       this.keys.delete(code);
+      this.confirmCode.set('');
       this.toasts.show(r.voucherCode ? `Redeemed. Your code is ${r.voucherCode}.` : 'Redeemed.');
       await Promise.all([this.vault.reload(), this.redemptions.reload()]);
     } catch (e) {
