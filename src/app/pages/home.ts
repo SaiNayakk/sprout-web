@@ -7,12 +7,13 @@ import { addInr, fromPaise, inr, paise } from '../core/money';
 import { Prices } from '../core/prices';
 import { Challenge, Funds, Habits, Holding, Market, Plan, Pot, RoundUps } from '../core/types';
 import { Chg } from '../ui/chg';
+import { Icon } from '../ui/icon';
 import { Status } from '../ui/status';
 
 /** Where a customer lands: money, holdings (live), the habit, and what's growing. */
 @Component({
   selector: 'app-home',
-  imports: [RouterLink, Chg, Status],
+  imports: [RouterLink, Chg, Icon, Status],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -125,7 +126,7 @@ import { Status } from '../ui/status';
           @if (challenges.value(); as c) {
             <p class="small"><span class="num">{{ done() }}</span> of <span class="num">{{ c.length }}</span> challenges done</p>
             @for (x of c; track x.code) {
-              <p class="small row between" style="margin:var(--space-1) 0"><span [class.muted]="!x.completed">{{ x.completed ? '✔' : '○' }} {{ x.title }}</span><span class="chip" [class.reward]="x.completed" [class.plain]="!x.completed"><span class="num">{{ x.progress }}/{{ x.target }}</span></span></p>
+              <p class="small row between" style="margin:var(--space-1) 0"><span class="row challenge-title" [class.muted]="!x.completed"><app-icon [name]="x.completed ? 'check' : 'circle'" [size]="14" /><span>{{ x.title }}</span></span><span class="chip" [class.reward]="x.completed" [class.plain]="!x.completed"><span class="num">{{ x.progress }}/{{ x.target }}</span></span></p>
             }
           }
           @if (plans.value(); as pl) {
@@ -140,6 +141,7 @@ import { Status } from '../ui/status';
   `,
   styles: `
     .greeting { overflow-wrap: anywhere; min-width: 0; }
+    .challenge-title { gap: var(--space-2); min-width: 0; }
     .stack-s > * + * { margin-top: var(--space-1); }
     .stack-s { margin-bottom: var(--space-3); }
   `,

@@ -7,6 +7,7 @@ import { messageOf } from '../core/problem';
 import { Toasts } from '../core/toast';
 import { Challenge, Habits, Squad, Wrapped } from '../core/types';
 import { value } from '../ui/dom';
+import { Icon } from '../ui/icon';
 import { Status } from '../ui/status';
 
 interface Projection {
@@ -24,7 +25,7 @@ interface Readiness {
 /** The habit: what Sprout rewards (investing regularly), what it never does (reward trading often or rank people by money). */
 @Component({
   selector: 'app-habits-page',
-  imports: [Status],
+  imports: [Status, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -53,7 +54,7 @@ interface Readiness {
           <section class="card" aria-labelledby="badge-h">
             <h2 id="badge-h">Badges</h2>
             <div class="row wrap">
-              @for (b of h.badges; track b.code) { <span class="chip reward" [title]="'Earned ' + b.earnedOn">🏅 {{ b.name }}</span> }
+              @for (b of h.badges; track b.code) { <span class="chip reward" [title]="'Earned ' + b.earnedOn"><app-icon name="medal" [size]="14" /> {{ b.name }}</span> }
             </div>
           </section>
         }
