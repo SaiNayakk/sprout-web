@@ -207,6 +207,34 @@ export interface Deposit {
   createdAt: string;
 }
 
+export interface CardTopUpConfig {
+  enabled: boolean;
+}
+
+export interface CardTopUpQuote {
+  enabled: boolean;
+  inrAmount: string;
+  usdAmount: string;
+  conversionRate?: string;
+  markupBps?: number;
+}
+
+export interface CardTopUp {
+  id: string;
+  amount: string;
+  usdAmount?: string;
+  conversionRate?: string;
+  status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'EXPIRED' | 'REFUNDED' | 'PARTIALLY_REFUNDED' | 'DISPUTED' | 'CHARGEBACK';
+  checkoutUrl?: string;
+  railpaySessionId?: string;
+  railpayPaymentId?: string;
+  refundedAmount?: string;
+  disputeStatus?: string;
+  failureReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Withdrawal {
   id: string;
   amount: string;

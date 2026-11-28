@@ -1,15 +1,24 @@
-import { ChangeDetectionStrategy, Component, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, InjectionToken, OnDestroy, OnInit, inject, output, signal } from '@angular/core';
 import { Api } from '../core/api';
-import { amountToApi, inr } from '../core/money';
+import { amountToApi, inr, usd } from '../core/money';
 import { codeOf, messageOf, problemOf } from '../core/problem';
 import { Toasts } from '../core/toast';
-import { CollectRequest, Deposit } from '../core/types';
+import { CardTopUp, CardTopUpConfig, CardTopUpQuote, CollectRequest, Deposit } from '../core/types';
 import { value } from './dom';
 
+/** Top-level navigation hook so hosted checkout redirects can be tested without triggering JSDOM navigation errors. */
+export const NAVIGATE = new InjectionToken<(url: string) => void>('NAVIGATE', {
+  factory: () => (url: string) => globalThis.location.assign(url),
+});
+
 /**
- * Adding money is two steps in two places, the way UPI really works: Sprout asks the customer's bank
- * for the money, and the customer approves in the bank with their UPI PIN. The key for the ask is made
- * once per attempt and kept, so tapping twice (or retrying after a dropped connection) asks only once.
+ * Adding money works in two ways:
+ * - UPI via Sprout Bank (two-step collect request + UPI PIN approval)
+ * - Card via Railpay (optional: shown only when cardrail is configured in Sprout Payments; previews the
+ *   INR->USD quote and redirects the customer to Railpay's hosted card form).
+ *
+ * The Idempotency-Key is generated per attempt, kept across uncertain retries, and rotated when the
+ * person edits the amount or gets a terminal refusal.
  */
 @Component({
   selector: 'app-add-money',
@@ -17,13 +26,42 @@ import { value } from './dom';
   template: `
     @switch (step()) {
       @case ('amount') {
+        @if (cardEnabled()) {
+          <div class="methods" role="group" aria-label="Funding method">
+            <button type="button" class="pill" [class.on]="method() === 'upi'" [attr.aria-pressed]="method() === 'upi'" (click)="setMethod('upi')">UPI (Sprout Bank)</button>
+            <button type="button" class="pill" [class.on]="method() === 'card'" [attr.aria-pressed]="method() === 'card'" (click)="setMethod('card')">Add money by card</button>
+          </div>
+        }
         <form (submit)="$event.preventDefault(); ask()" novalidate>
           <div class="field">
             <label for="amount">Amount to add (₹1 to ₹1,00,000)</label>
-            <input id="amount" inputmode="decimal" placeholder="5,000" [value]="amount()" (input)="amount.set(text($event))" />
+            <input id="amount" inputmode="decimal" placeholder="5,000" [value]="amount()" (input)="onAmount($event)" />
           </div>
+          @if (cardEnabled() && method() === 'card') {
+            @if (quoteLoading()) {
+              <p class="small muted" role="status">Checking USD card exchange rate…</p>
+            } @else if (quote(); as q) {
+              <div class="card soft quote-box">
+                <p class="label">USD card conversion (Railpay)</p>
+                <p>Add <strong class="num">{{ inr(q.inrAmount) }}</strong> · Your card will be charged <strong class="num">{{ usd(q.usdAmount) }} USD</strong></p>
+                @if (q.conversionRate) {
+                  <p class="small muted">Rate 1 INR = <span class="mono">{{ q.conversionRate }}</span> USD@if (q.markupBps) { · {{ (q.markupBps / 100).toFixed(2) }}% FX spread }</p>
+                }
+              </div>
+            } @else if (quoteError()) {
+              <p class="small muted">{{ quoteError() }}</p>
+            } @else {
+              <p class="small muted">Enter an amount in INR to preview what your USD card will be charged.</p>
+            }
+          }
           @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
-          <button class="btn" type="submit" [disabled]="busy()">{{ busy() ? 'Asking your bank…' : 'Add money' }}</button>
+          <button class="btn" type="submit" [disabled]="busy()">
+            @if (method() === 'card' && cardEnabled()) {
+              {{ busy() ? 'Opening card checkout…' : 'Continue to card payment' }}
+            } @else {
+              {{ busy() ? 'Asking your bank…' : 'Add money' }}
+            }
+          </button>
         </form>
       }
       @case ('approve') {
@@ -44,6 +82,18 @@ import { value } from './dom';
           </div>
         </form>
       }
+      @case ('redirecting') {
+        <div class="stack">
+          <p role="status">Taking you to Railpay’s hosted card checkout…</p>
+          @if (quote(); as q) {
+            <p class="small muted">Adding <span class="num">{{ inr(q.inrAmount) }}</span> (charged <span class="num">{{ usd(q.usdAmount) }} USD</span>).</p>
+          }
+          <div class="row wrap">
+            <a class="btn" [href]="checkoutUrl()">Open card checkout</a>
+            <button class="btn secondary small" type="button" (click)="again()">Start over</button>
+          </div>
+        </div>
+      }
       @case ('waiting') {
         <p role="status">Paid. Waiting for Sprout to credit your balance…</p>
       }
@@ -55,32 +105,147 @@ import { value } from './dom';
   `,
   styles: `
     .wrap { flex-wrap: wrap; gap: var(--space-2); }
+    .methods { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
+    .pill {
+      appearance: none;
+      cursor: pointer;
+      font: 600 var(--text-sm)/1 var(--text);
+      padding: var(--space-2) var(--space-4);
+      min-height: 36px;
+      border-radius: var(--radius-full);
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--ink-soft);
+      transition: background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+    }
+    .pill.on {
+      background: var(--leaf-soft);
+      color: var(--leaf-text);
+      border-color: color-mix(in srgb, var(--leaf) 35%, var(--line));
+    }
+    .quote-box { margin-bottom: var(--space-4); }
   `,
 })
-export class AddMoney {
+export class AddMoney implements OnInit, OnDestroy {
   private readonly api = inject(Api);
   private readonly toasts = inject(Toasts);
+  private readonly navigate = inject(NAVIGATE);
 
   /** Fires once the money has reached the Sprout balance. */
   readonly added = output<void>();
 
-  protected readonly step = signal<'amount' | 'approve' | 'waiting' | 'done'>('amount');
+  protected readonly cardEnabled = signal(false);
+  protected readonly method = signal<'upi' | 'card'>('upi');
+  protected readonly step = signal<'amount' | 'approve' | 'redirecting' | 'waiting' | 'done'>('amount');
   protected readonly amount = signal('');
   protected readonly pin = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal('');
   protected readonly request = signal<CollectRequest | null>(null);
+  protected readonly quote = signal<CardTopUpQuote | null>(null);
+  protected readonly quoteLoading = signal(false);
+  protected readonly quoteError = signal('');
+  protected readonly checkoutUrl = signal('');
   protected readonly inr = inr;
+  protected readonly usd = usd;
   protected readonly text = value;
   protected readonly digits = (e: Event) => value(e).replace(/\D/g, '').slice(0, 6);
 
   private key = Api.key();
   private deposit: Deposit | null = null;
+  private quoteTimer: ReturnType<typeof setTimeout> | null = null;
+  private quoteSeq = 0;
+
+  ngOnInit(): void {
+    void this.loadCardConfig();
+  }
+
+  ngOnDestroy(): void {
+    if (this.quoteTimer !== null) {
+      clearTimeout(this.quoteTimer);
+    }
+  }
+
+  private async loadCardConfig(): Promise<void> {
+    try {
+      const cfg = await this.api.get<CardTopUpConfig>('/payments/v1/card-topups/config');
+      this.cardEnabled.set(Boolean(cfg?.enabled));
+    } catch {
+      this.cardEnabled.set(false);
+    }
+  }
+
+  protected setMethod(m: 'upi' | 'card'): void {
+    if (this.method() === m) {
+      return;
+    }
+    this.method.set(m);
+    this.error.set('');
+    this.quote.set(null);
+    this.quoteError.set('');
+    this.key = Api.key();
+    if (m === 'card') {
+      this.scheduleQuote(this.amount());
+    }
+  }
+
+  protected onAmount(e: Event): void {
+    const next = this.text(e);
+    this.amount.set(next);
+    this.error.set('');
+    this.key = Api.key();
+    if (this.method() === 'card' && this.cardEnabled()) {
+      this.scheduleQuote(next);
+    }
+  }
+
+  private scheduleQuote(raw: string): void {
+    if (this.quoteTimer !== null) {
+      clearTimeout(this.quoteTimer);
+      this.quoteTimer = null;
+    }
+    const apiAmount = amountToApi(raw);
+    this.quoteSeq++;
+    const seq = this.quoteSeq;
+    this.quoteError.set('');
+    if (apiAmount === null || Number(apiAmount) < 1 || Number(apiAmount) > 100000) {
+      this.quote.set(null);
+      this.quoteLoading.set(false);
+      return;
+    }
+    this.quoteLoading.set(true);
+    this.quoteTimer = setTimeout(() => {
+      this.quoteTimer = null;
+      void this.fetchQuote(apiAmount, seq);
+    }, 150);
+  }
+
+  private async fetchQuote(apiAmount: string, seq: number): Promise<void> {
+    try {
+      const q = await this.api.get<CardTopUpQuote>('/payments/v1/card-topups/quote', { amount: apiAmount });
+      if (seq === this.quoteSeq && this.method() === 'card') {
+        this.quote.set(q);
+      }
+    } catch (e) {
+      if (seq === this.quoteSeq && this.method() === 'card') {
+        this.quote.set(null);
+        this.quoteError.set(messageOf(e));
+      }
+    } finally {
+      if (seq === this.quoteSeq) {
+        this.quoteLoading.set(false);
+      }
+    }
+  }
 
   protected async ask(): Promise<void> {
     const amount = amountToApi(this.amount());
     if (amount === null || Number(amount) < 1 || Number(amount) > 100000) {
       this.error.set('Enter an amount between ₹1 and ₹1,00,000.');
+      return;
+    }
+    if (this.method() === 'card' && this.cardEnabled()) {
+      await this.startCardTopUp(amount);
       return;
     }
     this.busy.set(true);
@@ -102,6 +267,42 @@ export class AddMoney {
       this.step.set('approve');
     } catch (e) {
       this.error.set(messageOf(e));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async startCardTopUp(amount: string): Promise<void> {
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const topUp = await this.api.post<CardTopUp>('/payments/v1/card-topups', { amount }, this.key);
+      if (topUp.status === 'FAILED' || topUp.status === 'EXPIRED') {
+        this.error.set(topUp.failureReason ?? 'Card checkout could not be started. Try again.');
+        this.key = Api.key();
+        return;
+      }
+      if (topUp.status === 'COMPLETED') {
+        this.step.set('done');
+        this.toasts.show(`${inr(topUp.amount)} added to your balance.`);
+        this.added.emit();
+        this.key = Api.key();
+        return;
+      }
+      if (!topUp.checkoutUrl) {
+        this.error.set('Card checkout link was missing. Try again.');
+        this.key = Api.key();
+        return;
+      }
+      this.key = Api.key();
+      this.checkoutUrl.set(topUp.checkoutUrl);
+      this.step.set('redirecting');
+      this.navigate(topUp.checkoutUrl);
+    } catch (e) {
+      this.error.set(messageOf(e));
+      if (Api.refused(e)) {
+        this.key = Api.key();
+      }
     } finally {
       this.busy.set(false);
     }
@@ -168,11 +369,19 @@ export class AddMoney {
   }
 
   private reset(): void {
+    if (this.quoteTimer !== null) {
+      clearTimeout(this.quoteTimer);
+      this.quoteTimer = null;
+    }
     this.step.set('amount');
     this.amount.set('');
     this.pin.set('');
     this.error.set('');
     this.request.set(null);
+    this.quote.set(null);
+    this.quoteError.set('');
+    this.quoteLoading.set(false);
+    this.checkoutUrl.set('');
     this.key = Api.key();
   }
 }

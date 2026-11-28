@@ -4,6 +4,7 @@
  */
 const GROUPED = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const WHOLE = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
+const USD_GROUPED = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** "₹1,45,000.50" from "145000.5". Missing or unreadable values show a dash, not NaN. */
 export function inr(amount: string | number | null | undefined, whole = false): string {
@@ -12,6 +13,15 @@ export function inr(amount: string | number | null | undefined, whole = false): 
     return '–';
   }
   return '₹' + (whole ? WHOLE : GROUPED).format(n);
+}
+
+/** "$102.00" from "102.00". Missing or unreadable values show a dash, not NaN. */
+export function usd(amount: string | number | null | undefined): string {
+  const n = toNumber(amount);
+  if (n === null) {
+    return '–';
+  }
+  return '$' + USD_GROUPED.format(n);
 }
 
 /** "+₹1,200.00 ▲" or "−₹35.00 ▼": always a sign and an arrow, so a loss is never only a colour. */

@@ -1,4 +1,4 @@
-import { addInr, amountToApi, direction, fromPaise, inr, paise, percent, signedInr } from './money';
+import { addInr, amountToApi, direction, fromPaise, inr, paise, percent, signedInr, usd } from './money';
 
 describe('money', () => {
   it('groups digits the Indian way', () => {
@@ -6,6 +6,12 @@ describe('money', () => {
     expect(inr('10000000')).toBe('₹1,00,00,000.00');
     expect(inr('999.999')).toBe('₹1,000.00');
     expect(inr('1450', true)).toBe('₹1,450');
+  });
+
+  it('formats US dollar card charges', () => {
+    expect(usd('102.00')).toBe('$102.00');
+    expect(usd('1234.5')).toBe('$1,234.50');
+    expect(usd(undefined)).toBe('–');
   });
 
   it('shows a dash rather than NaN for missing values', () => {
