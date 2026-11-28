@@ -26,7 +26,7 @@ fictional customers: choose a woman, a man, someone non-binary or of another gen
 |---|---|
 | `core/` | The API client, sign-in and token refresh, live prices, money formatting, the shapes the gateway returns |
 | `pages/` | One lazily loaded page each: landing, sign-in, onboarding, home, markets, a share and its order ticket, orders, money, plans, goals, habits, rewards, statements |
-| `ui/` | Shared pieces: the shell and navigation, add money (the UPI approval flow), AutoPay, UPI payment, the price chart |
+| `ui/` | Shared pieces: the shell and navigation, add money (UPI approval and optional Railpay USD card checkout), AutoPay, UPI payment, the price chart |
 
 Decisions worth knowing:
 
